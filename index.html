@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pet Wishes — 100% In-Browser</title>
+  <style>
+    :root { --gap:14px; }
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; margin: 24px; }
+    .wrap { display: grid; gap: var(--gap); max-width: 860px; }
+    .card { border:1px solid #e5e7eb; border-radius: 14px; padding: 16px; }
+    .row { display:grid; gap:10px; }
+    select,button,input { font:inherit; padding:8px 10px; border:1px solid #d1d5db; border-radius:10px; }
+    button { cursor:pointer; }
+    .out { font-size: 1.25rem; line-height:1.5; border-left:4px solid #e5e7eb; padding-left:12px; }
+    .muted { color:#6b7280; font-size:.92rem; }
+    .pill { display:inline-block; padding:4px 8px; border:1px solid #e5e7eb; border-radius:999px; margin-right:6px; }
+    .bar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Pet Wishes (no backend)</h1>
+
+  <div class="card row">
+    <div>
+      <span class="pill">Deterministic link</span>
+      <span class="pill">40 pets × 7 days</span>
+      <span class="pill">Species styles</span>
+    </div>
+
+    <div class="bar">
+      <label>
+        Pet
+        <select id="petSel"></select>
+      </label>
+      <label>
+        Day
+        <select id="daySel">
+          <option>Monday</option><option>Tuesday</option><option>Wednesday</option>
+          <option>Thursday</option><option>Friday</option><option>Saturday</option><option>Sunday</option>
+        </select>
+      </label>
+      <button id="genBtn">Generate</button>
+      <button id="copyLink">Copy permalink</button>
+      <span class="muted">Link encodes <span class="mono">?pet=&day=</span> → стабильный текст.</span>
+    </div>
+
+    <div class="out" id="out">—</div>
+    <div class="muted">Под капотом: комбинаторика шаблонов + сидируемый PRNG по (pet, day) для шаринга. Можно расширять словари/шаблоны без кода.</div>
+  </div>
+
+  <div class="card row">
+    <details>
+      <summary><b>Edit dictionaries</b> (optional)</summary>
+      <p class="muted">Добавляй свои слова — генератор автоматически их подхватит.</p>
+      <label>Generic verbs (comma-separated)
+        <input id="verbs" value="celebrate, enjoy, invite, welcome, embrace, explore, create, focus on, breathe into, trust, choose, notice, cherish">
+      </label>
+      <label>Good things / objects
+        <input id="objects" value="small wins, cozy moments, gentle progress, new possibilities, clarity, courage, calm energy, joyful steps, kind thoughts, fresh ideas, little adventures, steady growth">
+      </label>
+      <label>Closers
+        <input id="closers" value="today., right now., this {day}., with a happy heart., one paw at a time., as you are., with a soft smile.">
+      </label>
+    </details>
+  </div>
+</div>
+
+<script>
+  // ======= Data =======
+  const PETS = [
+    // name, species
+    ["Luna","cat"],["Max","dog"],["Bella","dog"],["Charlie","cat"],["Milo","dog"],["Oliver","cat"],["Daisy","rabbit"],["Coco","parrot"],
+    ["Buddy","dog"],["Nala","cat"],["Rocky","dog"],["Mochi","hamster"],["Pumpkin","cat"],["Pepper","dog"],["Kiwi","parrot"],["Shadow","cat"],
+    ["Poppy","dog"],["Willow","cat"],["Maple","dog"],["Bean","ferret"],["Sunny","canary"],["Blue","budgie"],["Hazel","hedgehog"],["Pip","mouse"],
+    ["Cookie","guinea pig"],["Mocha","cat"],["Ruby","dog"],["Ziggy","cat"],["Toby","turtle"],["Honey","bunny"],["Nova","cat"],["Rex","dog"],
+    ["Ginger","cat"],["Echo","parrot"],["Finn","fish"],["Pebble","tortoise"],["Bentley","dog"],["Misty","cat"],["Fudge","ferret"],["Indy","dog"]
+  ];
+
+  const SPECIES_EMOJI = {
+    dog:"🐶", cat:"🐱", rabbit:"🐰", bunny:"🐰", parrot:"🦜", budgie:"🐦", canary:"🐤",
+    hamster:"🐹", "guinea pig":"🐹", ferret:"🦦", hedgehog:"🦔", mouse:"🐭", fish:"🐟",
+    turtle:"🐢", tortoise:"🐢", default:"🐾"
+  };
+
+  const DAY_THEMES = {
+    Monday:   { mood:["fresh","focused","gentle"], hook:["begin","reset","start small"] },
+    Tuesday:  { mood:["curious","steady","bright"], hook:["build","practice","notice"] },
+    Wednesday:{ mood:["balanced","clear","calm"],   hook:["continue","breathe","align"] },
+    Thursday: { mood:["bold","creative","kind"],    hook:["shape","explore","share"] },
+    Friday:   { mood:["light","joyful","grateful"], hook:["celebrate","wrap up","shine"] },
+    Saturday: { mood:["cozy","playful","free"],     hook:["wander","enjoy","treat yourself"] },
+    Sunday:   { mood:["soft","rested","hopeful"],   hook:["slow down","reflect","prepare"] }
+  };
+
+  // species-specific voice snippets
+  const VOICE = {
+    dog: {
+      openings:["*tail wags*","*happy sniffs*","*soft woof*"],
+      verbs:["guard","cheer for","walk toward","fetch"],
+      closers:["I'll be right here.","I'm your good buddy.","Let me lead the way!"]
+    },
+    cat: {
+      openings:["*purr purr*","*slow blink*","*tiny meow*"],
+      verbs:["gracefully welcome","stretch into","savor","prowl toward"],
+      closers:["I'll purr for every win.","I reserved the sunny spot for you.","I approve. Mostly."]
+    },
+    rabbit: {
+      openings:["*nose wiggle*","*little thump*"],
+      verbs:["hop toward","nibble on","cuddle into"],
+      closers:["soft and quiet, just like me."]
+    },
+    parrot: {
+      openings:["*feather fluff*","*cheerful squawk*"],
+      verbs:["echo","announce","sing about"],
+      closers:["say it out loud!"]
+    },
+    hamster: {
+      openings:["*wheel spins*","*tiny squeak*"],
+      verbs:["roll into","stash some","nibble on"],
+      closers:["small steps count big."]
+    },
+    ferret: {
+      openings:["*slinky dance*"],
+      verbs:["sneak into","weave through","sniff out"],
+      closers:["mischief managed."]
+    },
+    fish: {
+      openings:["*bloop*","*elegant swish*"],
+      verbs:["flow with","drift into","glide toward"],
+      closers:["keep it fluid."]
+    },
+    turtle: {
+      openings:["*steady blink*"],
+      verbs:["amble toward","carry","pace yourself with"],
+      closers:["slow is smooth, smooth is fast."]
+    }
+  };
+
+  const TEMPLATES = [
+    "It's {day}! I’m {name} the {species} {emoji}. {open} I wish you to {verb} {object} {closer}",
+    "Happy {day}! {open} I, {name} {emoji}, wish you {objectVerb} {object} {closer}",
+    "{open} On this {day}, I wish you {objectVerb} {object} — from {name} the {species} {emoji}",
+    "Hi, human! {open} May you {verb} {object} this {day} {closer}",
+    "Psst, it’s {day}! {open} I wish you {object} — and the courage to {verb} it {closer}"
+  ];
+
+  // ======= Seeded PRNG (xorshift) for deterministic links =======
+  function seed32(s){
+    // simple hash of string → uint32
+    let h = 2166136261>>>0;
+    for (let i=0;i<s.length;i++){
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h>>>0) || 1;
+  }
+  function rng(seed){
+    let x = seed>>>0 || 1;
+    return () => {
+      // xorshift32
+      x ^= x << 13; x >>>= 0;
+      x ^= x >> 17; x >>>= 0;
+      x ^= x << 5;  x >>>= 0;
+      return (x>>>0) / 0x100000000;
+    };
+  }
+  function pick(r, arr){ return arr[Math.floor(r()*arr.length)]; }
+
+  // ======= Dictionaries UI =======
+  function csvArr(id){ return document.getElementById(id).value.split(",").map(s=>s.trim()).filter(Boolean); }
+
+  // ======= Core generator =======
+  function genWish(pet, day, seedStr){
+    const [name, speciesRaw] = pet;
+    const species = speciesRaw.toLowerCase();
+    const emoji = SPECIES_EMOJI[species] || SPECIES_EMOJI.default;
+
+    const verbsGeneric = csvArr('verbs');
+    const objects = csvArr('objects');
+    const closersGeneric = csvArr('closers');
+
+    const v = VOICE[species] || {openings:["*soft paws*"], verbs:[], closers:[]};
+    const dayTheme = DAY_THEMES[day];
+
+    const seed = seed32(`${seedStr}|${name}|${species}|${day}`);
+    const rnd = rng(seed);
+
+    const open = pick(rnd, v.openings || ["*soft paws*"]);
+    const verb = pick(rnd, (v.verbs||[]).concat(verbsGeneric));
+    const object = pick(rnd, objects);
+    const closerRaw = pick(rnd, (v.closers||[]).concat(closersGeneric));
+    const closer = closerRaw.replace("{day}", day.toLowerCase());
+
+    // иногда вставим дневное слово (mood/hook)
+    const inject = rnd() < 0.65 ? pick(rnd, (dayTheme.mood||[]).concat(dayTheme.hook||[])) : null;
+    const objectVerb = (verb.match(/^(a|e|i|o|u)/i) ? "embrace" : "enjoy"); // легкая вариация
+    let tmpl = pick(rnd, TEMPLATES);
+
+    let text = tmpl
+      .replaceAll("{day}", day)
+      .replaceAll("{name}", name)
+      .replaceAll("{species}", species)
+      .replaceAll("{emoji}", emoji)
+      .replaceAll("{open}", open)
+      .replaceAll("{verb}", verb)
+      .replaceAll("{objectVerb}", objectVerb)
+      .replaceAll("{object}", inject ? `${inject} ${object}` : object)
+      .replaceAll("{closer}", closer.startsWith(".") || closer.endsWith("!") || closer.endsWith(".") ? closer : (closer + "."));
+
+    // косметика
+    text = text.replace(/\s+/g, " ").replace(/\s([.,!?:;])/g, "$1");
+    text = text.charAt(0).toUpperCase() + text.slice(1);
+    return text;
+  }
+
+  // ======= UI wiring =======
+  const petSel = document.getElementById('petSel');
+  const daySel = document.getElementById('daySel');
+  const outEl = document.getElementById('out');
+
+  function fillPets(){
+    for (const [name, sp] of PETS){
+      const opt = document.createElement('option');
+      opt.value = name;
+      opt.textContent = `${name} — ${sp}`;
+      petSel.appendChild(opt);
+    }
+  }
+  function getPetByName(n){ return PETS.find(p=>p[0]===n) || PETS[0]; }
+
+  function readParams(){
+    const p = new URLSearchParams(location.search);
+    const petName = p.get("pet");
+    const day = p.get("day");
+    if (petName && getPetByName(petName)) petSel.value = petName;
+    if (day && DAY_THEMES[day]) daySel.value = day;
+  }
+
+  function currentPermalink(){
+    const url = new URL(location.href);
+    url.searchParams.set("pet", petSel.value);
+    url.searchParams.set("day", daySel.value);
+    return url.toString();
+  }
+
+  function render(){
+    const pet = getPetByName(petSel.value);
+    const day = daySel.value;
+    const seed = "v1"; // меняй при обновлении словарей для «новой серии» фраз
+    outEl.textContent = genWish(pet, day, seed);
+    history.replaceState(null, "", currentPermalink());
+  }
+
+  document.getElementById('genBtn').onclick = render;
+  document.getElementById('copyLink').onclick = async () => {
+    const link = currentPermalink();
+    try { await navigator.clipboard.writeText(link); alert("Link copied!"); }
+    catch { prompt("Copy link:", link); }
+  };
+
+  // init
+  fillPets();
+  readParams();
+  render();
+</script>
+</body>
+</html>
